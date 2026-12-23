@@ -586,7 +586,7 @@ namespace ShapeKeyMaster.GUI
 				}
 				if (GUILayout.Button(ShapeKeyMaster.CurrentLanguage["import"], EmptyGuiLayoutOptions))
 				{
-					SkDatabase.ConcatenateDictionary(ShapeKeyMaster.LoadFromJson(null, true).AllShapekeyDictionary);
+					SkDatabase.ConcatenateDictionary(ShapeKeyMaster.LoadFromJson(null, true)?.AllShapekeyDictionary);
 
 					return;
 				}
