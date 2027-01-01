@@ -23,8 +23,6 @@ namespace ShapeKeyMaster
 
 		private static float[] _previousBlends;
 
-		private static Dictionary<ShapeKeyEntry, bool> _ignoreFlag = new Dictionary<ShapeKeyEntry, bool>();
-
 		[HarmonyPatch(typeof(TMorph), MethodType.Constructor, typeof(TBodySkin))]
 		[HarmonyPostfix]
 		private static void NotifyOfLoad(ref TMorph __instance)
@@ -84,114 +82,53 @@ namespace ShapeKeyMaster
 
 			_previousBlends = __instance.BlendValues;
 
-			if (!Ui.SkDatabase.MorphShapekeyDictionary().ContainsKey(__instance))
-			{
+			if (!Ui.SkDatabase.MorphShapekeyDictionary().TryGetValue(__instance, out var entries))
 				return;
-			}
 
-			var watch = new Stopwatch();
-
-			watch.Start();
-
-#if (DEBUG)
-			ShapeKeyMaster.pluginLogger.LogDebug($"Iterating Entries @ {__instance.bodyskin.body.maid.status.fullNameJpStyle} :: {__instance.Category}");
-#endif
-
-			foreach (var shapeKeyEntry in Ui.SkDatabase.ShapeKeysByMorph(__instance))
+			long start = Stopwatch.GetTimestamp();
+			var disabledValues = entries.DisabledValues;
+			List<TBodySkin> skins = null;
+			foreach (var shapeKeyEntry in entries)
 			{
-				if (!__instance.hash.ContainsKey(shapeKeyEntry.ShapeKey))
+				if (shapeKeyEntry.Enabled == 0 || !(__instance.hash[shapeKeyEntry.ShapeKey] is int index))
 				{
+					disabledValues.Remove(shapeKeyEntry);
 					continue;
 				}
-
-				if (shapeKeyEntry.Enabled == 0)
-				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Ingoring Key @ {__instance.bodyskin.body.maid.status.fullNameJpStyle} :: {__instance.Category} ::: {shapeKeyEntry.EntryName} :::: {shapeKeyEntry.ShapeKey}");
-#endif
-
-					continue;
-				}
-
-				var index = (int)__instance.hash[shapeKeyEntry.ShapeKey];
 
 				if (shapeKeyEntry.Enabled == 1)
 				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Disabling Key @ {__instance.bodyskin.body.maid.status.fullNameJpStyle} :: {__instance.Category} ::: {shapeKeyEntry.EntryName} :::: {shapeKeyEntry.ShapeKey}");
-#endif
+					disabledValues.Remove(shapeKeyEntry);
 					__instance.BlendValues[index] = 0;
 					__instance.BlendValuesBackup[index] = 0;
+					continue;
 				}
-				else if (shapeKeyEntry.ConditionalsToggle && __instance.bodyskin != null && __instance.bodyskin.body && __instance.bodyskin.body.maid)
+
+				if (shapeKeyEntry.ConditionalsToggle && __instance.bodyskin != null && __instance.bodyskin.body &&
+					__instance.bodyskin.body.maid &&
+					SlotChecker.CheckIfSlotDisableApplies(shapeKeyEntry, __instance.bodyskin.body.maid, ref skins))
 				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Applying Conditional State @ {__instance.bodyskin.body.maid.status.fullNameJpStyle} :: {__instance.Category} ::: {shapeKeyEntry.EntryName} :::: {shapeKeyEntry.ShapeKey}");
-#endif
+					// Apply a disabled value once per mesh, then yield to other plugins.
+					float disabled = shapeKeyEntry.DisabledDeform / 100f;
+					if (disabledValues.TryGetValue(shapeKeyEntry, out var previous) && previous == disabled)
+						continue;
 
-                    // When the condition is not met, skip the processing of shapekey, so other programs can use this shape key
-                    if (SlotChecker.CheckIfSlotDisableApplies(shapeKeyEntry, __instance.bodyskin.body.maid))
-                    {
-                        if (_ignoreFlag.ContainsKey(shapeKeyEntry) && _ignoreFlag[shapeKeyEntry] == true)
-                        {
-                            continue;
-                        }
-
-                        __instance.BlendValues[index] = shapeKeyEntry.DisabledDeform / 100;
-                        __instance.BlendValuesBackup[index] = shapeKeyEntry.DisabledDeform / 100;
-
-
-                        // Check if values are approximately equal, because sometimes there will be problems with values not being applied
-                        bool isBlendValueEqual = Math.Abs(__instance.BlendValues[index] - (shapeKeyEntry.DisabledDeform / 100)) < 0.01;
-                        bool isBlendBackupEqual = Math.Abs(__instance.BlendValuesBackup[index] - (shapeKeyEntry.DisabledDeform / 100)) < 0.01;
-
-                        if (isBlendValueEqual && isBlendBackupEqual)
-                        {
-                            _ignoreFlag[shapeKeyEntry] = true;
-                        }
-                    }
-                    else
-                    {
-                        _ignoreFlag[shapeKeyEntry] = false;
-
-                        if (shapeKeyEntry.AnimateWithExcitement &&
-                            YotogiLvls.Contains(SceneManager.GetActiveScene().name))
-                        {
-                            var deform = shapeKeyEntry.CalculateExcitementDeformation();
-                            __instance.BlendValues[index] = deform / 100;
-                            __instance.BlendValuesBackup[index] = deform / 100;
-                        }
-                        else
-                        {
-                            __instance.BlendValues[index] = shapeKeyEntry.Deform / 100;
-                            __instance.BlendValuesBackup[index] = shapeKeyEntry.Deform / 100;
-                        }
-                    }
+					__instance.BlendValues[index] = disabled;
+					__instance.BlendValuesBackup[index] = disabled;
+					disabledValues[shapeKeyEntry] = disabled;
+					continue;
 				}
-				else if (shapeKeyEntry.AnimateWithExcitement && YotogiLvls.Contains(SceneManager.GetActiveScene().name))
-				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Applying Excitement Deformation @ {__instance.bodyskin.body.maid.status.fullNameJpStyle} :: {__instance.Category} ::: {shapeKeyEntry.EntryName} :::: {shapeKeyEntry.ShapeKey}");
-#endif
 
-					var deform = shapeKeyEntry.CalculateExcitementDeformation();
-
-					__instance.BlendValues[index] = deform / 100;
-					__instance.BlendValuesBackup[index] = deform / 100;
-				}
-				else
-				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Applying Standard Deform @ {__instance.bodyskin.body.maid.status.fullNameJpStyle} :: {__instance.Category} ::: {shapeKeyEntry.EntryName} :::: {shapeKeyEntry.ShapeKey}");
-#endif
-
-					__instance.BlendValues[index] = shapeKeyEntry.Deform / 100;
-					__instance.BlendValuesBackup[index] = shapeKeyEntry.Deform / 100;
-				}
+				disabledValues.Remove(shapeKeyEntry);
+				float deform = shapeKeyEntry.AnimateWithExcitement && YotogiLvls.Contains(SceneManager.GetActiveScene().name)
+					? shapeKeyEntry.CalculateExcitementDeformation()
+					: shapeKeyEntry.Deform;
+				__instance.BlendValues[index] = deform / 100f;
+				__instance.BlendValuesBackup[index] = deform / 100f;
 			}
 
-			watch.Stop();
-			if (watch.ElapsedMilliseconds > 5)
+			long elapsed = Stopwatch.GetTimestamp() - start;
+			if (elapsed * 1000 / Stopwatch.Frequency > 5)
 			{
 				if (++_slowCounter < 10)
 				{
@@ -199,7 +136,7 @@ namespace ShapeKeyMaster
 				}
 
 				ShapeKeyMaster.PluginLogger.LogWarning(
-					$"ShapekeyMaster's function finished slowly 10 times or more! instance last time it finished in {watch.ElapsedMilliseconds} ms. instance is really high for ShapekeyMaster, if you see this message then there could be an issue!");
+					$"ShapekeyMaster's function finished slowly 10 times or more! instance last time it finished in {elapsed * 1000 / Stopwatch.Frequency} ms. instance is really high for ShapekeyMaster, if you see this message then there could be an issue!");
 
 				_slowCounter = 0;
 			}

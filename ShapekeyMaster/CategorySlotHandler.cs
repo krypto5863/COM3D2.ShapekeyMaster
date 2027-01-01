@@ -1,6 +1,5 @@
 ﻿﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace ShapeKeyMaster
@@ -43,121 +42,120 @@ namespace ShapeKeyMaster
 			{ DisableWhenEquipped.Back,(TBody.SlotID)Enum.Parse(typeof(TBody.SlotID),"accSenaka") }
 		};
 
-		internal static bool CheckIfSlotDisableApplies(ShapeKeyEntry entry, Maid maid)
+		// FetchGoSlot uses reflection and creates a parent list in COM3D2.5. Share it
+		// across all rules in this blend, then read the current outfit on the next call.
+		internal static bool CheckIfSlotDisableApplies(ShapeKeyEntry entry, Maid maid, ref List<TBodySkin> skins)
 		{
-			var allSlots = (DisableWhenEquipped[])Enum.GetValues(typeof(DisableWhenEquipped));
-
-#if (DEBUG)
-			ShapeKeyMaster.pluginLogger.LogDebug("Running slot check...");
-#endif
-
-			if (entry.WhenAll)
+			var body = maid.body0;
+			bool whenAll = entry.WhenAll;
+			// Any succeeds on the first visible match. All fails on the first hidden match.
+			bool earlyResult = whenAll ? entry.DisableWhen : !entry.DisableWhen;
+			var flags = entry.SlotFlags;
+			if (flags != 0)
 			{
-#if (DEBUG)
-				ShapeKeyMaster.pluginLogger.LogDebug("WhenAll");
-#endif
-				//When all is equipped disable key
-				foreach (var slot in allSlots)
+				foreach (var pair in SlotToSlotList)
 				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Checking {slot}");
-#endif
-
-					//If a maid has any clothing item of a type unequipped, we return false to disable.
-					if (!entry.SlotFlags.HasFlag(slot)
-						|| maid.body0.GetMask(SlotToSlotList[slot])
-						|| !maid.body0.GetSlotLoaded(SlotToSlotList[slot]))
-					{
+					if ((flags & pair.Key) == 0)
 						continue;
-					}
 
-					if (entry.IgnoreCategoriesWithShapekey && maid.DoesCategoryContainKey(SlotToSlotList[slot], entry.ShapeKey))
-					{
+					var slot = pair.Value;
+					if (body.GetMask(slot) == whenAll || !body.GetSlotLoaded(slot))
 						continue;
-					}
 
-					return entry.DisableWhen;
-				}
-#if (DEBUG)
-				ShapeKeyMaster.pluginLogger.LogDebug("Checking menus");
-#endif
-				foreach (var menu in entry.MenuFileConditionals.Values)
-				{
-#if (DEBUG)
-					ShapeKeyMaster.pluginLogger.LogDebug($"Checking {menu}");
-#endif
-					// support for * wildcard
-					string pattern = menu.Contains("*")
-						? "^" + Regex.Escape(menu).Replace("\\*", ".*") + "$"
-						: Regex.Escape(menu);
-
-					Regex regex = new Regex(pattern, RegexOptions.IgnoreCase);
-
-					var bodySkins = maid.body0
-						.FetchGoSlot()
-						.Select(tbody => tbody)
-						.Where(slot => slot?.m_mp?.strFileName != null && regex.IsMatch(slot.m_mp.strFileName))
-						.ToArray();
-
-					if (!bodySkins.Any())
+					if (entry.IgnoreCategoriesWithShapekey)
 					{
-						return entry.DisableWhen;
+						if (skins == null)
+							skins = body.FetchGoSlot();
+						if (ContainsKey(skins, slot.ToString(), entry.ShapeKey))
+							continue;
 					}
 
-					if (bodySkins.Any(skin => !maid.body0.GetMask(skin.SlotId)))
-					{
-						return entry.DisableWhen;
-					}
+					return earlyResult;
 				}
-
-				return !entry.DisableWhen;
 			}
-#if (DEBUG)
-			ShapeKeyMaster.pluginLogger.LogDebug("WhenAny");
-#endif
 
-			//When any is equipped disable key
-			foreach (var slot in allSlots)
+			var menus = entry.MenuFileConditionals;
+			if (menus == null || menus.Count == 0)
+				return !earlyResult;
+
+			if (skins == null)
+				skins = body.FetchGoSlot();
+			// The editor mutates the dictionary in place, including during playback.
+			if (entry.MenuPatterns == null || entry.MenuPatterns.Length != menus.Count)
+				entry.MenuPatterns = new MenuPattern[menus.Count];
+
+			int index = 0;
+			foreach (var menu in menus.Values)
 			{
-#if (DEBUG)
-				ShapeKeyMaster.pluginLogger.LogDebug($"Checking {slot}");
-#endif
-				//If a maid has any clothing item of a type equipped, we return true to disable.
-				if (entry.SlotFlags.HasFlag(slot)
-					&& maid.body0.GetMask(SlotToSlotList[slot])
-					&& maid.body0.GetSlotLoaded(SlotToSlotList[slot])
-					&& (entry.IgnoreCategoriesWithShapekey == false || maid.DoesCategoryContainKey(SlotToSlotList[slot], entry.ShapeKey) == false))
-				{
-					return !entry.DisableWhen;
-				}
+				var pattern = entry.MenuPatterns[index];
+				if (pattern == null || pattern.Source != menu)
+					entry.MenuPatterns[index] = pattern = new MenuPattern(menu);
+				index++;
+
+				if (pattern.Matches(body, skins, whenAll) != whenAll)
+					return earlyResult;
 			}
 
-			foreach (var menu in entry.MenuFileConditionals.Values)
+			return !earlyResult;
+		}
+
+		private static bool ContainsKey(List<TBodySkin> skins, string category, string key)
+		{
+			for (int i = 0; i < skins.Count; i++)
 			{
-#if (DEBUG)
-				ShapeKeyMaster.pluginLogger.LogDebug($"Checking {menu}");
-#endif
-				// support for * wildcard
-				string pattern = menu.Contains("*")
-					? "^" + Regex.Escape(menu).Replace("\\*", ".*") + "$"
-					: Regex.Escape(menu);
+				var skin = skins[i];
+				if (skin?.Category == category && skin.morph?.hash?.ContainsKey(key) == true)
+					return true;
+			}
+			return false;
+		}
+	}
 
-				Regex regex = new Regex(pattern, RegexOptions.IgnoreCase);
+	// Cache only the filename comparison. Visibility and loaded state belong to each maid.
+	internal sealed class MenuPattern
+	{
+		internal readonly string Source;
+		private readonly Regex regex;
+		private readonly Dictionary<string, bool> matches = new Dictionary<string, bool>(StringComparer.Ordinal);
 
-				var bodySkins = maid.body0
-					.FetchGoSlot()
-					.Select(tbody => tbody)
-					.Where(slot => slot?.m_mp?.strFileName != null && regex.IsMatch(slot.m_mp.strFileName))
-					.ToArray();
+		internal MenuPattern(string source)
+		{
+			Source = source;
+			string pattern = Regex.Escape(source);
+			if (source.Contains("*"))
+				pattern = "^" + pattern.Replace("\\*", ".*") + "$";
+			regex = new Regex(pattern, RegexOptions.IgnoreCase);
+		}
 
+		internal bool Matches(TBody body, List<TBodySkin> skins, bool requireAll)
+		{
+			bool found = false;
+			for (int i = 0; i < skins.Count; i++)
+			{
+				var skin = skins[i];
+				var fileName = skin?.m_mp?.strFileName;
+				if (fileName == null)
+					continue;
 
-				if (bodySkins.Any(skin => maid.body0.GetMask(skin.SlotId)))
+				if (!matches.TryGetValue(fileName, out var match))
 				{
-					return !entry.DisableWhen;
+					// Bound memory across long sessions with many outfit changes.
+					if (matches.Count >= 256)
+						matches.Clear();
+					match = regex.IsMatch(fileName);
+					matches.Add(fileName, match);
 				}
+				if (!match)
+					continue;
+
+				found = true;
+				bool visible = body.GetMask(skin.SlotId);
+				if (visible != requireAll)
+					return visible;
 			}
 
-			return entry.DisableWhen;
+			// All requires at least one hit for each menu expression.
+			return requireAll && found;
 		}
 	}
 }

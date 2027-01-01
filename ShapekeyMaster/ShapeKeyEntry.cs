@@ -415,6 +415,9 @@ namespace ShapeKeyMaster
 			}
 		}
 
+		[JsonIgnore]
+		internal MenuPattern[] MenuPatterns;
+
 		public Dictionary<Guid, string> MenuFileConditionals { get; set; }
 		public bool Collapsed { get; set; }
 
