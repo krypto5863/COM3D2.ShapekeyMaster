@@ -8,6 +8,13 @@ namespace ShapeKeyMaster
 {
 	internal class ShapeKeyDatabase
 	{
+		// A global entry can be active on one mesh and temporarily disabled on another.
+		// Keep the one-shot state with the binding, so unload and rebind discard it.
+		internal sealed class MorphEntries : HashSet<ShapeKeyEntry>
+		{
+			internal readonly Dictionary<ShapeKeyEntry, float> DisabledValues = new Dictionary<ShapeKeyEntry, float>();
+		}
+
 		[JsonIgnore]
 		private Dictionary<Guid, ShapeKeyEntry> allShapekeyDictionary;
 
@@ -25,7 +32,7 @@ namespace ShapeKeyMaster
 		private List<TMorph> ListOfActiveMorphs = ShapeKeyUpdate.ListOfActiveMorphs;
 
 		[JsonIgnore]
-		private Dictionary<TMorph, HashSet<ShapeKeyEntry>> morphShapekeyDictionary;
+		private Dictionary<TMorph, MorphEntries> morphShapekeyDictionary;
 
 		[JsonProperty]
 		public Dictionary<Guid, ShapeKeyEntry> AllShapekeyDictionary
@@ -43,7 +50,7 @@ namespace ShapeKeyMaster
 			return globalShapekeyDictionary;
 		}
 
-		internal Dictionary<TMorph, HashSet<ShapeKeyEntry>> MorphShapekeyDictionary()
+		internal Dictionary<TMorph, MorphEntries> MorphShapekeyDictionary()
 		{
 			return morphShapekeyDictionary;
 		}
@@ -56,7 +63,7 @@ namespace ShapeKeyMaster
 		internal ShapeKeyDatabase()
 		{
 			allShapekeyDictionary = new Dictionary<Guid, ShapeKeyEntry>();
-			morphShapekeyDictionary = new Dictionary<TMorph, HashSet<ShapeKeyEntry>>();
+			morphShapekeyDictionary = new Dictionary<TMorph, MorphEntries>();
 			HarmonyPatchers.MorphEvent += (s, e) => ShapeKeyMaster.Instance.StartCoroutine(UpdateMorphDic(e));
 
 			RefreshSubDictionaries();
@@ -124,7 +131,7 @@ namespace ShapeKeyMaster
 
 		internal IEnumerator ReloadMorphDic()
 		{
-			morphShapekeyDictionary = new Dictionary<TMorph, HashSet<ShapeKeyEntry>>();
+			morphShapekeyDictionary = new Dictionary<TMorph, MorphEntries>();
 
 			foreach (var morph in ListOfActiveMorphs)
 			{
@@ -159,7 +166,7 @@ namespace ShapeKeyMaster
 
 					if (!morphShapekeyDictionary.ContainsKey(morph))
 					{
-						morphShapekeyDictionary[morph] = new HashSet<ShapeKeyEntry>();
+						morphShapekeyDictionary[morph] = new MorphEntries();
 					}
 
 					morphShapekeyDictionary[morph].Add(shapeKeyEntry);
@@ -204,7 +211,7 @@ namespace ShapeKeyMaster
 
 					if (!morphShapekeyDictionary.ContainsKey(morphArgs.Morph))
 					{
-						morphShapekeyDictionary[morphArgs.Morph] = new HashSet<ShapeKeyEntry>();
+						morphShapekeyDictionary[morphArgs.Morph] = new MorphEntries();
 					}
 
 					morphShapekeyDictionary[morphArgs.Morph].Add(shapeKeyEntry);
